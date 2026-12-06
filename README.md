@@ -17,6 +17,85 @@
 
 ---
 
+# 内嵌防撤回（新增）
+
+本版本把防撤回能力直接长进了琉璃，不再依赖独立插件。实现移植自
+[xh321/LiteLoaderQQNT-Anti-Recall](https://github.com/xh321/LiteLoaderQQNT-Anti-Recall) v0.3.0，
+针对 QQNT 9.9.37 与 NovaShell 宿主做了完整适配。
+
+## 它做什么
+
+1. 拦截 QQ 主进程的 `webContents.send`，监听 `onRecvMsg` / `onRecvActiveMsg` /
+   `onAddSendMsg` / `onMsgInfoListUpdate` / `onActiveMsgInfoUpdate`，把正常消息缓存进环形缓冲。
+2. 撤回发生时，把灰条提示消息的字段整体写回原文（跳过 `msgSeq` / `cntSeq` / `clientSeq` /
+   `sendStatus` / `emojiLikesList`），消息内容原地恢复；同时从增量队列里摘掉这条，避免 UI 立刻变灰条。
+3. 无论原文是否命中缓存（例如重启后缓存已空），撤回的 msgId 都会记入持久列表，
+   保证标注不会因为气泡重建而消失。
+4. 通过 IPC 把撤回 id 推给渲染进程，由琉璃绘制「已撤回」标注。
+
+## 持久化
+
+原版依赖 `level-party`（LevelDB），在 NovaShell 生态里没有 `node_modules`，`require` 必失败，
+导致 `saveDb` 永远不可用、重启即丢消息。本实现改为**零依赖单文件 JSON 存储**：
+
+```
+data/liuli-dsh-theme/recall/
+├── config.json     # 配置
+├── messages.json   # 撤回消息原文（防抖 1s 落盘，退出时强制 flush）
+└── render-diag.log # 渲染侧诊断（排障用）
+```
+
+接口仍对齐 `get / put / clear / close`，上层代码无需感知差异。
+
+## 标注视觉
+
+标注不是套一层白底黑字，而是用琉璃自己的设计令牌画，随明暗主题自动切换：
+
+| 元素 | 令牌 |
+|---|---|
+| 文字 / 边框 / 圆点 | `--ll-danger`、`--ll-danger-rgb` |
+| 底色 | `--ll-acrylic`（0.72 不透明度） |
+| 自己发出的消息 | 降为 `--ll-on-glass-2` 中性色，与对方消息区分 |
+
+布局采用「行外空带」方案：给消息行加 `margin-bottom: 20px` 撑出独立空白带，
+标注 `position: absolute; top: calc(100% + 2px)` 落在该空带内。
+这样既不遮挡消息正文，也不占用 `.message-container` 的 grid 格子（避免头像被挤到对侧）。
+自己发的消息标注靠右，对方的靠左，跟随头像方向。
+
+## 关键技术点：为什么不能直接挂到气泡容器上
+
+琉璃的气泡容器（`.msg-content-container`）带 `overflow` 收口，并用 `::before` 绘制气泡底。
+绝对定位子元素挂进去会被裁掉或被伪元素压住；直接追加普通子节点又会占用 grid 格子导致头像错位。
+最终方案是挂在 `.message-container` 行容器上，靠 `margin-bottom` 留出物理空白带。
+
+## NovaShell 宿主兼容
+
+琉璃原本直接引用全局 `LiteLoader`，而 NovaShell 把全局对象命名为 `NovaShell`。
+`main/index.js` 顶部补了一层别名：
+
+```js
+if (typeof globalThis.LiteLoader === "undefined" && globalThis.NovaShell) {
+    globalThis.LiteLoader = globalThis.NovaShell;
+}
+```
+
+这层别名必须位于任何 `LiteLoader.path` / `LiteLoader.versions` 求值之前，否则模块顶层直接抛
+`LiteLoader is not defined`，整个插件加载失败（此前 renderer 日志里的
+`reset config failed: LiteLoader is not defined` 就是这个原因）。
+
+## 排障
+
+打开聊天窗口后若看不到标注，查看：
+
+```
+data/liuli-dsh-theme/recall/render-diag.log
+```
+
+日志会记录 `boot done | ids=N`、`tipList N`、`tip <msgId>`、`tag appended` 等节点，
+可直接定位是「没收到撤回事件」「没找到消息行」还是「插入了但不可见」。
+
+---
+
 # 1.3.7+qq9937
 
 ## 新增：列表滑翔高亮
