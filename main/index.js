@@ -5,6 +5,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { app, BrowserWindow, ipcMain, shell } = require("electron");
 
+// NovaShell 宿主兼容：宿主把全局对象命名为 NovaShell，本插件沿用 LiteLoader 引用。
+// 必须放在所有 LiteLoader.path / LiteLoader.versions 求值之前。
+if (typeof globalThis.LiteLoader === "undefined" && globalThis.NovaShell) {
+    globalThis.LiteLoader = globalThis.NovaShell;
+}
+
 const SLUG = "liuli-dsh-theme";
 const LOG = path.join(LiteLoader.path.data, SLUG, "plugin.log");
 const LOG_MAX_BYTES = 256 * 1024;   // plugin.log 单文件上限，与 diag 的 session.log 同一口径
@@ -415,6 +421,32 @@ try {
     installSettingsWindowMemory();
 } catch (e) {
     log("settings window memory init failed: " + (e && e.message));
+}
+
+/* ---------- 内嵌防撤回 ----------
+ * 移植自 LiteLoaderQQNT-Anti-Recall，用琉璃自己的存储与渲染。
+ * 任何失败只记日志，不影响主题其余功能。
+ */
+let recall = null;
+try {
+    const { createRecall } = require("./recall.js");
+    recall = createRecall({
+        dataDir: LIULI_DATA_DIR,
+        log: log,
+    });
+    recall.start();
+
+    app.on("browser-window-created", function (_event, win) {
+        try { recall.attachWindow(win); } catch (e) { log("recall attach failed: " + (e && e.message)); }
+    });
+    try {
+        const wins = BrowserWindow.getAllWindows() || [];
+        for (const w of wins) { try { recall.attachWindow(w); } catch (e) {} }
+    } catch (e) {}
+
+    app.on("will-quit", function () { try { recall.stop(); } catch (e) {} });
+} catch (e) {
+    log("recall init failed: " + (e && e.message));
 }
 
 module.exports = {

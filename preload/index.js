@@ -11,6 +11,14 @@ const api = {
     diagExport: payload => ipcRenderer.invoke("LiteLoader.liuli.diagExport", payload),
     diagLog: entry => ipcRenderer.send("LiteLoader.liuli.diagLog", entry),
     diagOpenPath: path => ipcRenderer.invoke("LiteLoader.liuli.diagOpenPath", path),
+    // 内嵌防撤回
+    recallConfig: () => ipcRenderer.invoke("liuli.recall.getConfig"),
+    recallSetConfig: cfg => ipcRenderer.invoke("liuli.recall.setConfig", cfg),
+    recallIds: peer => ipcRenderer.invoke("liuli.recall.getRecalledIds", peer),
+    recallClear: () => ipcRenderer.invoke("liuli.recall.clear"),
+    recallDiag: msg => ipcRenderer.invoke("liuli.recall.diag", msg),
+    onRecallTip: cb => ipcRenderer.on("liuli.recall.tip", (_e, id) => cb(id)),
+    onRecallTipList: cb => ipcRenderer.on("liuli.recall.tipList", (_e, ids) => cb(ids)),
 };
 
 const exists = contextBridge.executeInMainWorld({ func: key => key in globalThis, args: ["liuli_api"] });
